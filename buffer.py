@@ -25,6 +25,9 @@ import threading
 import time
 import urllib
 
+import base64
+import json
+
 from core.utils import *
 from core.webengine import BrowserBuffer
 from PyQt6.QtCore import QUrl, pyqtSlot
@@ -35,6 +38,8 @@ try:
     import braveblock
 except:
     found_braveblock = False
+
+from PyQt6.QtCore import QTimer
 
 class AppBuffer(BrowserBuffer):
     def __init__(self, buffer_id, url, arguments):
@@ -153,6 +158,43 @@ class AppBuffer(BrowserBuffer):
         if self.auto_import_chrome_cookies:
             # import cookies from Chrome automatically
             self.import_chrome_cookies(url)
+
+        self.vnc_clipboard_last = None
+        self.vnc_clipboard_timer = QTimer(self.buffer_widget)
+        self.vnc_clipboard_timer.setInterval(300)
+        self.vnc_clipboard_timer.timeout.connect(self.poll_vnc_clipboard)
+        self.vnc_clipboard_timer.start()
+
+    @PostGui()
+    def set_vnc_clipboard_text(self, text_base64):
+        text = base64.b64decode(text_base64).decode("utf-8")
+        self.vnc_clipboard_last = text
+        self.buffer_widget.eval_js("""
+    (() => {
+      const cb = document.getElementById('noVNC_setting_host_clipboard_sync');
+      if (cb && cb.checked) cb.click();
+
+      const el = document.getElementById('noVNC_clipboard_text');
+      if (!el) return;
+      el.value = %s;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    })();
+    """ % json.dumps(text))
+
+    def poll_vnc_clipboard(self):
+        self.buffer_widget.web_page.runJavaScript(
+            "(() => { const e = document.getElementById('noVNC_clipboard_text');"
+            " return e ? e.value : null; })();",
+            self.handle_vnc_clipboard)
+
+    def handle_vnc_clipboard(self, text):
+        if not isinstance(text, str):
+            return
+        if text == self.vnc_clipboard_last:
+            return
+        self.vnc_clipboard_last = text
+        self.set_clipboard_text(text)
+        eval_in_emacs("kill-new", [text])
 
     def import_chrome_cookies(self, url):
         from urllib.parse import urlparse
